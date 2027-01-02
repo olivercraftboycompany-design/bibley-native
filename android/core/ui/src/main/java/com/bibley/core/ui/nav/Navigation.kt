@@ -21,6 +21,8 @@ object Routes {
     const val NOTES = "notes"
     const val MORE = "more"
     const val AI = "ai"
+    /** Handled by the shell itself: hides or shows the system bars over the reader. */
+    const val FULLSCREEN = "app:fullscreen"
 
     // Routes other modules own, for menus and sheets that open them without depending on those modules.
     // The app's RoutesTest checks each one against its owner's constant.
@@ -28,7 +30,12 @@ object Routes {
     const val AUDIO = "audio"
     /** feature:plans: Memory verses. */
     const val MEMORY_VERSES = "memverses"
-    /** feature:notebook: the Study Notebook (args nb, id, tpl, verseRef, verseText) and Writings. */
+    /** feature:plans: Recap (args tab, day, month, year, story), Reading progress (args mark, book, chapter), Plan maker, verse image maker (args text, ref, version). */
+    const val RECAP = "recap"
+    val PROGRESS = web("progress")
+    const val PLAN_MAKER = "planmaker"
+    const val IMAGE_MAKER = "imagemaker"
+    /** feature:notebook: the Study Notebook (args nb, id, tpl, verseRef, verseText, shared = a Fellowship shared note id, book, insert = Markdown to add at the end of note id) and Writings. */
     val NOTEBOOK = web("notebook")
     val WRITINGS = web("writings")
     /** feature:account: Friends & groups. */
@@ -44,6 +51,10 @@ object Routes {
     val REF_MAPS = web("reference-maps")
     /** Original words of one verse: b (0-based book), c, v, version. */
     val REF_WORDS = web("reference-words")
+    /** One Strong's dictionary entry: id (H430 / G26). */
+    val REF_WORD = web("reference-lexicon-word")
+    /** feature:ai: Call Bibley, On-device models, study tools (tool = words|xref|fathers|comm, b, c, v, version), deep study (version, b, c), writing helper (mode, text, title, sel, where). */
+    const val AI_CALL = "ai-call"; const val AI_MODELS = "ai-models"; const val AI_STUDY = "ai-study"; const val AI_DEEP_STUDY = "ai-deep-study"; const val AI_WRITE = "ai-write"
 
     /** Any web screen by script, e.g. web("settings") with a script registered in WebFallbacks. */
     fun web(name: String) = "web:$name"

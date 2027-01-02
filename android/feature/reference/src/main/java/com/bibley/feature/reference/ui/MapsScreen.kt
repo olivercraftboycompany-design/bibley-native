@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,6 +68,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bibley.core.ui.Bibley
@@ -233,7 +236,7 @@ private fun MapView(g: RefGraph, nav: Navigator, d: MapsData, startMode: String,
         }) {
             val shown = shownPins(d, mode, list, route, sel, vb, stage)
             Canvas(
-                Modifier.fillMaxSize()
+                Modifier.fillMaxSize().clipToBounds()
                     .semantics { contentDescription = "Map of the Bible lands" }
                     .pointerInput(d) {
                         detectTransformGestures { centroid, pan, zoom, _ ->
@@ -625,12 +628,29 @@ private fun TimelineList(t: Timelines.Timeline, onRef: (String) -> Unit) {
     }
 }
 
-/** kingsChart(): 1055–580 BC at 2.1 dp a year, the united kingdom across both lanes, then Israel and Judah side by side. */
+/**
+ * kingsChart(): 1055–580 BC at 2.1 dp a year, the united kingdom across both lanes, then Israel and Judah side by side.
+ * [KingsLayout] stretches the shared year axis where short reigns need room, so every block is tall enough for one line
+ * of its name at the user's font size and no block or name ever sits on another (Nadab used to cover Jeroboam I and Baasha).
+ * Each milestone (the division, Samaria, Jerusalem) gets its own thin band, with its label and rule drawn only across the
+ * lanes no reign runs through, so a label never sits on a king's block.
+ */
 @Composable
 private fun KingsChart(t: Timelines.Timeline, onKing: (Timelines.Item) -> Unit) {
     val c = Bibley.colors
     val lo = -1055; val hi = -580; val px = 2.1f
-    fun y(yr: Int) = ((yr - lo) * px).dp
+    val milestones = listOf(-931 to "Kingdom divides", -722 to "Samaria falls", -586 to "Jerusalem falls")
+    val density = LocalDensity.current
+    // Tall enough for the 10 sp label at any font scale the user picks.
+    val band = with(density) { 13.sp.toDp() } + 6.dp
+    // One line of an 11 sp name (12 sp line) with room above and below, plus the gap between blocks.
+    val gap = 2.dp
+    val minH = with(density) { 12.sp.toDp() } + 6.dp + gap
+    // The year gutter fits "1050 BC" at the user's font size, so a tick label never runs into a reign.
+    val measurer = rememberTextMeasurer()
+    val tickStyle = LocalTextStyle.current.merge(TextStyle(fontSize = 10.5.sp, lineHeight = 12.sp))
+    val gutter = maxOf(64.dp, with(density) { measurer.measure("1050 BC", tickStyle, maxLines = 1, softWrap = false).size.width.toDp() } + 8.dp)
+    val lay = remember(t, band, minH) { KingsLayout.of(t.items, lo, hi, px, milestones.map { it.first }, band.value, minH.value, gap.value) }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 8.dp)) {
         listOf("g", "e", "m", "").forEach { k ->
             val r = Timelines.RATE.getValue(k)
@@ -641,33 +661,51 @@ private fun KingsChart(t: Timelines.Timeline, onKing: (Timelines.Item) -> Unit) 
         }
     }
     Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-        Spacer(Modifier.width(64.dp))
+        Spacer(Modifier.width(gutter))
         Text("Israel (north)", Modifier.weight(1f), fontFamily = BibleyFonts.Fraunces, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.ink)
         Text("Judah (south)", Modifier.weight(1f), fontFamily = BibleyFonts.Fraunces, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.ink)
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().height(((hi - lo) * px + 20).dp)) {
-        val laneW = (maxWidth - 64.dp) / 2
+    BoxWithConstraints(Modifier.fillMaxWidth().height(lay.height.dp)) {
+        val laneW = (maxWidth - gutter) / 2
         var tk = -1050
         while (tk <= hi) {
-            Box(Modifier.offset(y = y(tk)).fillMaxWidth().height(1.dp).background(c.border.copy(alpha = 0.6f)))
-            Text("${-tk} BC", Modifier.offset(y = y(tk) - 8.dp), fontSize = 10.5.sp, color = c.inkSoft)
+            val y = lay.yearY(tk).dp
+            Box(Modifier.offset(y = y).fillMaxWidth().height(1.dp).background(c.border.copy(alpha = 0.6f)))
+            Text("${-tk} BC", Modifier.offset(y = y - 8.dp).width(gutter - 4.dp), style = tickStyle, color = c.inkSoft, maxLines = 1, softWrap = false)
             tk += 50
         }
-        listOf(-931 to "Kingdom divides", -722 to "Samaria falls", -586 to "Jerusalem falls").forEach { (yr, label) ->
-            Box(Modifier.offset(x = 64.dp, y = y(yr)).width(maxWidth - 64.dp).height(1.5.dp).background(c.gold.copy(alpha = 0.7f)))
-            Text("$label (${-yr} BC)", Modifier.offset(x = 66.dp, y = y(yr) + 1.dp), fontSize = 10.sp, color = c.gold)
+        milestones.forEach { (yr, label) ->
+            val bt = lay.bandTop.getValue(yr); val bb = bt + band.value
+            fun free(lane: String) = t.items.indices.none { i ->
+                val l = t.items[i].lane
+                (l == lane || l == "u") && lay.top[i] < bb && lay.bottom[i] - gap.value > bt
+            }
+            val israelFree = free("i")
+            val judahFree = free("j")
+            if (!israelFree && !judahFree) return@forEach
+            val x = if (israelFree) gutter else gutter + laneW
+            val w = if (israelFree && judahFree) laneW * 2 else laneW
+            Row(Modifier.offset(x = x + 2.dp, y = bt.dp).width(w - 4.dp).height(band), verticalAlignment = Alignment.CenterVertically) {
+                Text("$label (${-yr} BC)", fontSize = 10.sp, lineHeight = 12.sp, color = c.gold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(6.dp))
+                Box(Modifier.weight(1f).height(1.5.dp).background(c.gold.copy(alpha = 0.7f)))
+            }
         }
-        t.items.forEach { it ->
-            val top = y(it.from); val h = max(13f, (it.to - it.from + 1) * px).dp
+        t.items.forEachIndexed { i, it ->
+            val top = lay.top[i].dp
+            val h = (lay.bottom[i] - lay.top[i]).dp - gap
             val col = Color(Timelines.RATE[it.rate]?.second ?: 0xFF8A8FA0L)
-            val x = when (it.lane) { "i" -> 64.dp; "j" -> 64.dp + laneW; else -> 64.dp }
+            val x = when (it.lane) { "i" -> gutter; "j" -> gutter + laneW; else -> gutter }
             val w = if (it.lane == "u") laneW * 2 else laneW
             Box(
                 Modifier.offset(x = x + 2.dp, y = top).width(w - 4.dp).height(h).clip(RoundedCornerShape(5.dp)).background(col.copy(alpha = 0.22f))
                     .border(1.dp, col, RoundedCornerShape(5.dp)).clickable(role = Role.Button, onClickLabel = it.name + ", " + Timelines.span(it.from, it.to)) { onKing(it) }
                     .padding(horizontal = 5.dp),
                 contentAlignment = Alignment.CenterStart,
-            ) { Text(it.name.replace(Regex(" \\((Israel|Judah)\\)"), ""), fontSize = 11.sp, lineHeight = 12.sp, color = c.ink, maxLines = 1) }
+            ) {
+                Text(it.name.replace(Regex(" \\((Israel|Judah)\\)"), ""), fontSize = 11.sp, lineHeight = 12.sp, color = c.ink,
+                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

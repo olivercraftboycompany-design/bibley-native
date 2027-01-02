@@ -230,6 +230,16 @@ object PlanLogic {
     fun readMap(s: PlansSnapshot): JsonObject = objOf(s.read)
     fun stash(s: PlansSnapshot): JsonObject = objOf(s.stash)
 
+    /**
+     * "Keep playing follows today's plan" (bibley-drama.js nextTarget): after a chapter that is one of today's plan
+     * readings, the next reading of the day; null means the next chapter.
+     */
+    fun nextReading(s: PlansSnapshot, b: Int, c: Int): Pair<Int, Int>? {
+        val st = state(s) ?: return null
+        var i = -1; st.today.forEachIndexed { j, x -> if (x.b == b && x.c == c) i = j }
+        return if (i >= 0 && i < st.today.size - 1) st.today[i + 1].let { it.b to it.c } else null
+    }
+
     /** "paused at day N" for a plan the user switched away from, or 0. */
     fun pausedDays(s: PlansSnapshot, id: String): Int = ((stash(s)[id] as? JsonObject)?.get("done") as? JsonObject)?.size ?: 0
 }
@@ -237,6 +247,14 @@ object PlanLogic {
 /** Plan writes, same JSON as the web's startPlan / completeDay / adventCatchUp / markActive. */
 class PlansRepository(private val kv: KvStore, private val clock: PlansClock = PlansClock()) {
     suspend fun snapshot() = PlansSnapshot(kv.get(PlanKeys.PLAN), kv.get(PlanKeys.READ), kv.get(PlanKeys.ACTIVITY), kv.get(PlanKeys.MY_PLANS), kv.get(PlanKeys.STASH))
+
+    /** bibley-drama.js nextTarget uses today's last matching chapter, then falls back to canonical order. */
+    suspend fun nextReading(book: Int, chapter: Int): Pair<Int, Int>? {
+        val today = PlanLogic.state(PlansSnapshot(plan = kv.get(PlanKeys.PLAN), myPlans = kv.get(PlanKeys.MY_PLANS)))?.today ?: return null
+        val i = today.indexOfLast { it.b == book && it.c == chapter }
+        if (i < 0) return null
+        return today.getOrNull(i + 1)?.takeIf { it.c in 1..Books[it.b].chapters }?.let { it.b to it.c }
+    }
 
     suspend fun markActive(day: String = clock.day()) {
         val a = arrOf(kv.get(PlanKeys.ACTIVITY)).mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }

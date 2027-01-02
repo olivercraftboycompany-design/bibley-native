@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +32,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.bibley.core.model.Books
 import com.bibley.core.ui.Bibley
 import com.bibley.core.ui.BibleyFonts
@@ -60,19 +62,35 @@ internal fun rememberPlansSnapshot(env: PlansEnv): PlansSnapshot {
     return PlansSnapshot(plan, read, act, my, stash)
 }
 
+private fun greeting(hour: Int) = if (hour < 12) "Good morning" else if (hour < 18) "Good afternoon" else "Good evening"
+
 /** The Today tab (todaySheet in bibley-features.js), native. */
 @Composable
 fun TodayScreen(nav: Navigator, env: PlansEnv = rememberPlansEnv()) {
+    // The day and the greeting come from the clock, which nothing observes: look again each time the app comes back,
+    // and rebuild the page (verse, wisdom, streak, greeting) when either one has moved on.
+    fun stamp() = env.clock.day() + "|" + greeting(env.clock.hour())
+    var shown by remember { mutableStateOf(stamp()) }
+    LifecycleResumeEffect(env) {
+        shown = stamp()
+        onPauseOrDispose {}
+    }
+    key(shown) { TodayPage(nav, env) }
+}
+
+@Composable
+private fun TodayPage(nav: Navigator, env: PlansEnv) {
     val toast = rememberToast()
     val scope = rememberCoroutineScope()
     val snap = rememberPlansSnapshot(env)
     val streak = PlanLogic.streak(snap, env.clock)
-    val hr = env.clock.hour()
-    val greet = if (hr < 12) "Good morning" else if (hr < 18) "Good afternoon" else "Good evening"
+    val greet = greeting(env.clock.hour())
     val today = env.clock.day()
     LaunchedEffect(today) {
         // the web opens its own Today sheet once a day unless this is set; it is seen now
         env.kv.put(PlanKeys.TODAY_SEEN, today)
+        // the Plan maker's first run: a fresh install with no data gets "Help me build a plan" once
+        if (com.bibley.feature.plans.data.PlanMaker.firstRunDue(env.kv, today)) nav.open(PlanRoutes.PLAN_QUIZ, mapOf("first" to "1"))
     }
     PlanPage(greet, onBack = null, toast = toast, trailing = { StreakPill(streak.n) { nav.open(Routes.PLANS) } }) {
         VotdCard(nav, env, toast)
@@ -87,13 +105,14 @@ fun TodayScreen(nav: Navigator, env: PlansEnv = rememberPlansEnv()) {
                 Muted("Pick a reading plan to build a daily habit.", Modifier.padding(vertical = 10.dp))
                 PlanButton("Start a reading plan", { nav.open(Routes.PLANS) }, icon = PlanIcons.Flame, block = true)
             }
-            RecapButton(nav)
+            RecapButton(nav, env)
             ProgressCard(nav, env)
         }
+        RecapStoryTodayCard(nav, env)
         ButtonRow {
             PlanButton("My Bible", { nav.open(Routes.MY_BIBLE) }, icon = PlanIcons.Bookmark, small = true)
             PlanButton("Plans", { nav.open(Routes.PLANS) }, icon = PlanIcons.Flame, small = true)
-            PlanButton("Settings", { nav.openWeb(WebScripts.settings()) }, icon = PlanIcons.Type, small = true)
+            PlanButton("Settings", { nav.open(Routes.web("settings")) }, icon = PlanIcons.Type, small = true)
         }
         Spacer(Modifier.height(12.dp))
         MemoryTodayCard(nav, env, plans = false)
@@ -140,11 +159,11 @@ internal fun VotdCard(nav: Navigator, env: PlansEnv, toast: ToastState) {
                 }
                 Spacer(Modifier.height(12.dp))
                 ButtonRow {
-                    PlanButton("Make image", { nav.openWeb(WebScripts.imageMaker(v.text, v.ref, v.version)) }, icon = PlanIcons.Image, small = true)
+                    PlanButton("Make image", { nav.open(PlanRoutes.IMAGE_MAKER, mapOf("text" to v.text, "ref" to v.ref, "version" to v.version)) }, icon = PlanIcons.Image, small = true)
                     PlanButton("Memorize", {
                         scope.launch {
                             val r = parseRef(v.ref) ?: return@launch
-                            if (!env.memory.prefs().on) { nav.openWeb(WebScripts.oldMemorize(v.text, v.ref, v.version)); return@launch }
+                            if (!env.memory.prefs().on) { nav.open(PlanRoutes.MEMORIZE, mapOf("text" to v.text, "ref" to v.ref, "version" to v.version, "b" to r.b.toString(), "c" to r.c.toString(), "v" to r.from.toString())); return@launch }
                             val (card, existed) = env.memory.add(r.b, r.c, (r.from..r.to).toList(), v.text, v.version) ?: return@launch
                             if (existed) nav.open(PlanRoutes.MEMORY_CARD, mapOf("id" to card.id))
                             else toast.show("Added ${card.ref} to Memory verses · due today")
@@ -281,13 +300,11 @@ internal fun PlanToday(st: PlanState, snap: PlansSnapshot, env: PlansEnv, nav: N
 private fun startsText(env: PlansEnv, day: String): String =
     SimpleDateFormat("EEEE, MMM d", Locale.getDefault()).apply { timeZone = env.clock.zone() }.format(env.clock.startOf(day) + 12 * 3_600_000L)
 
+/** BibleyRecap.renderToday: this week's active days and "Your recap". */
 @Composable
-internal fun RecapButton(nav: Navigator) {
-    Spacer(Modifier.height(10.dp))
-    PlanButton("Your recap", { nav.openWeb(WebScripts.recap()) }, icon = PlanIcons.Past, small = true)
-}
+internal fun RecapButton(nav: Navigator, env: PlansEnv = rememberPlansEnv()) = RecapTodayDots(nav, env)
 
-/** Reading progress card (BibleyProgress.renderCard); the Progress screen itself is still the web's. */
+/** Reading progress card (BibleyProgress.renderCard), opening the native Reading progress screen. */
 @Composable
 internal fun ProgressCard(nav: Navigator, env: PlansEnv) {
     val prefs by env.watch(PlanKeys.PROGRESS_PREFS)
@@ -295,7 +312,7 @@ internal fun ProgressCard(nav: Navigator, env: PlansEnv) {
     val read by env.watch(PlanKeys.READ)
     if (!Progress.visible(prefs)) return
     val st = remember(prog, read) { Progress.stats(prog, read) }
-    RowCard(Progress.cardTitle(st), Progress.cardSub(st), onClick = { nav.openWeb(WebScripts.progress()) }) { Ring(st.pct) }
+    RowCard(Progress.cardTitle(st), Progress.cardSub(st), onClick = { nav.open(PlanRoutes.PROGRESS) }) { Ring(st.pct) }
 }
 
 /** The memory-verses card on Today and Plans (BibleyMemVerse.renderToday). */
@@ -306,7 +323,7 @@ internal fun MemoryTodayCard(nav: Navigator, env: PlansEnv, plans: Boolean) {
     val prefsRaw by env.watch(PlanKeys.MEMVERSES_PREFS)
     val prefs = MemoryVerses.prefs(prefsRaw)
     if (!prefs.on) {
-        if (!plans) PlanButton("My memory verses", { nav.openWeb(WebScripts.oldMemoryList()) }, icon = PlanIcons.Brain, small = true, block = true)
+        if (!plans) PlanButton("My memory verses", { nav.open(PlanRoutes.MEMORIZE_LIST) }, icon = PlanIcons.Brain, small = true, block = true)
         return
     }
     val now = env.clock.now()

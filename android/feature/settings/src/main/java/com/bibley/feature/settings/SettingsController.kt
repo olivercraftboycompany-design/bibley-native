@@ -13,6 +13,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 
 /**
@@ -36,6 +38,17 @@ internal interface DeviceStore {
     fun setPaused(on: Boolean)
     fun setQuiet(on: Boolean, start: Int, end: Int)
     fun setReminder(on: Boolean, mins: Int)
+
+    // ---- round 3 ----
+    /** Time with God's phone timer (Alarms.focusJson): the running session, or null. */
+    fun focus(): com.bibley.feature.settings.data.TimeWithGod.Session? = null
+    /** BibleyDeviceNative.startFocus: the alarm that ends it, and Do Not Disturb when allowed. Null when the phone can't. */
+    fun startFocus(minutes: Int, dnd: Boolean, chime: Boolean): com.bibley.feature.settings.data.TimeWithGod.Session? = null
+    /** BibleyDeviceNative.stopFocus: cancels the alarm and puts Do Not Disturb back. */
+    fun stopFocus(completed: Boolean) {}
+    /** Focus mode (BibleyFocus): Do Not Disturb while you read. */
+    fun readFocus(): com.bibley.feature.settings.data.ReadFocus.State = com.bibley.feature.settings.data.ReadFocus.State(false, read().dndAccess)
+    fun setReadFocus(on: Boolean): com.bibley.feature.settings.data.ReadFocus.State = readFocus()
 }
 
 /** What Settings needs from the phone, so screenshots and tests can run without one. */
@@ -57,7 +70,51 @@ internal interface Platform {
     /** Plays a video from [url] with the platform's own controls; [onError] when it can't. */
     @Composable
     fun Video(url: String, onError: () -> Unit, modifier: Modifier)
+
+    // ---- round 2 ----
+    /** The home-screen widgets the installed app has (verse, quick, wisdom, focus, streak). */
+    fun widgetKinds(): Set<String>
+    /** Asks the launcher to pin a widget: "requested", "unsupported" or "error" (BibleyDeviceNative.pinWidget). */
+    fun pinWidget(kind: String): String
+    /** Every mirrored Bibley key and its value (Storage used, Storage keys, the debug log). */
+    suspend fun storage(): Map<String, String>
+    /** Tester > Build rows, the web's buildInfo() from the app's side. */
+    fun buildInfo(): List<Pair<String, String>>
+    /** Offline Bibles the native reader keeps (whole-Bible files in app storage). */
+    fun offlineSaved(id: String): Boolean
+    /** Downloads and keeps a whole Bible; throws with a message when it can't. */
+    suspend fun offlineSave(id: String)
+    fun offlineRemove(id: String)
+    /** The system "save as" picker; the returned function starts it. */
+    @Composable
+    fun rememberSaveFile(mime: String, onDone: (Boolean) -> Unit): (name: String, bytes: ByteArray) -> Unit
+    /** The system file picker; [onPicked] gets the file's bytes (null when cancelled or unreadable). */
+    @Composable
+    fun rememberPickFile(mimes: List<String>, onPicked: (ByteArray?) -> Unit): () -> Unit
+    fun copyText(text: String): Boolean
+
+    // ---- round 3 ----
+    /** One verse's text from the Bible files the reader uses (the verse of the day); null when it can't be read. */
+    suspend fun verseText(version: String, book: Int, chapter: Int, verse: Int): String? = null
+    /** The gentle end-of-session chime (three soft tones, as the web's chime()). */
+    fun chime() {}
+    /** The system photo picker (images only); [onPicked] gets the picture's bytes, null when cancelled. */
+    @Composable
+    fun rememberPickPhoto(onPicked: (ByteArray?) -> Unit): () -> Unit = rememberPickFile(listOf("image/*"), onPicked)
+    /** BibleyAppBg.setPhoto's shrink: at most 1600 px on the long side, JPEG 85%. Null when it isn't a picture. */
+    fun shrinkPhoto(bytes: ByteArray): Photo? = null
+    /** PNG bytes of a rendered image (the verse wallpaper). */
+    fun encodePng(image: ImageBitmap): ByteArray? = null
+    /** BibleyDeviceNative.setWallpaper: "ok", "unsupported" or "error"; [which] is home, lock or both. */
+    fun setWallpaper(png: ByteArray, which: String): String = "unsupported"
+    /** The share sheet with one PNG; false when it can't open. */
+    fun shareImage(png: ByteArray, name: String, title: String): Boolean = false
+    /** The screen in pixels, portrait (width, height), for the lock and home screen sizes. */
+    fun screenPx(): Pair<Int, Int> = 1080 to 2400
 }
+
+/** A picture shrunk for the app background. */
+internal class Photo(val jpeg: ByteArray, val w: Int, val h: Int)
 
 /**
  * Settings state and actions. Every write goes to the web's own keys (KvStore), then [Navigator.runWeb] asks the
@@ -71,6 +128,32 @@ internal class SettingsController(
     val platform: Platform,
 ) {
     val settings: Flow<AppSettings> = repo.observe()
+    val modes = com.bibley.feature.settings.data.ModesRepository(kv, repo)
+    val palettes = com.bibley.feature.settings.data.PaletteRepository(kv, repo, modes)
+    val home = com.bibley.feature.settings.data.HomeLayoutRepository(repo)
+    val memory = com.bibley.feature.settings.data.MemoryRepository(kv)
+
+    /** Any web key, observed (for data the AppSettings snapshot doesn't carry). */
+    fun raw(key: String): Flow<String?> = kv.observe(key)
+
+    /** Writes, then runs [after] in the page (no settings re-apply). */
+    fun writeThen(nav: Navigator, after: String, block: suspend () -> Unit) {
+        scope.launch { block(); nav.runWeb(after) }
+    }
+
+    /**
+     * Asks the page for data only it holds (its IndexedDB): the script answers in a short-lived key the mirror
+     * brings back. Null when the page doesn't answer in time (not loaded, or the classic all-web app).
+     */
+    suspend fun webQuery(nav: Navigator, script: (String) -> String, timeoutMs: Long = 8000): kotlinx.serialization.json.JsonObject? {
+        val n = "q" + System.nanoTime()
+        nav.runWeb(script(n))
+        val a = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            kv.observe(com.bibley.feature.settings.data.ChatQueries.KEY).mapNotNull { com.bibley.feature.settings.data.ChatQueries.answer(it, n) }.first()
+        }
+        if (a != null) kv.put(com.bibley.feature.settings.data.ChatQueries.KEY, null)
+        return a
+    }
     private val _device = MutableStateFlow(device.read())
     val deviceState: StateFlow<DeviceState> = _device
     fun refreshDevice() { _device.value = device.read() }
@@ -107,6 +190,7 @@ internal object WebScripts {
         "t(function(){w.BibleyExplore.setPrefs({})});t(function(){var N=w.BibleyNarration;N.setEnabled(N.enabled())});" +
         "t(function(){var R=w.BibleyReading;R.diff.set(R.diff.get())});t(function(){w.BibleyVoice.setPrefs({})});" +
         "t(function(){w.BibleyMemVerse.setPrefs({})});t(function(){w.BibleyProgress.setPrefs({})});t(function(){w.BibleyWriteHelp.setPrefs({})});" +
+        "t(function(){w.BibleyAppBg.apply()});t(function(){window.dispatchEvent(new CustomEvent('bibley-memory'))});" +
         "return true})()"
 
     /** Schedules (or cancels) the daily verse alarm through the app's own bridge, and asks for notification permission. */

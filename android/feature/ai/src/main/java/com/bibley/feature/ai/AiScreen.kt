@@ -117,7 +117,7 @@ private object AiIcons {
 }
 
 @Composable
-fun AiScreen(c: ChatController, onBack: () -> Unit, onModels: () -> Unit) {
+fun AiScreen(c: ChatController, onBack: () -> Unit, onModels: () -> Unit, onCall: (() -> Unit)? = null) {
     val col = Bibley.colors
     var input by remember { mutableStateOf("") }
     var picker by remember { mutableStateOf(false) }
@@ -134,6 +134,14 @@ fun AiScreen(c: ChatController, onBack: () -> Unit, onModels: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(buildAnnotatedString { withStyle(SpanStyle(color = col.gold)) { append("Study") }; append(" Assistant") }, style = MaterialTheme.typography.titleMedium)
                 if (c.badge.isNotEmpty()) Text(c.badge, style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("ai-badge"))
+            }
+            // The web's "Call" button in the AI panel head (bibley-call.js addButtons).
+            if (onCall != null) Surface(shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, col.gold), color = Color.Transparent,
+                modifier = Modifier.clickable(onClick = onCall).testTag("ai-call").semantics { contentDescription = "Call Bibley" }) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Ic2.CallPhone, null, tint = col.gold, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(4.dp))
+                    Text("Call", style = MaterialTheme.typography.titleSmall, color = col.gold)
+                }
             }
         }
         ModeBar(c, onModels)
@@ -162,7 +170,7 @@ fun AiScreen(c: ChatController, onBack: () -> Unit, onModels: () -> Unit) {
                 BasicTextField(input, { input = it }, enabled = !c.busy, textStyle = MaterialTheme.typography.bodyMedium.copy(color = col.ink),
                     cursorBrush = SolidColor(col.gold), maxLines = 5, modifier = Modifier.fillMaxWidth().testTag("ai-input"),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { if (input.isNotBlank()) { c.send(input); input = "" } }))
+                    keyboardActions = KeyboardActions(onSend = { if (input.isNotBlank() && c.ready) { c.send(input); input = "" } }))
             }
             Spacer(Modifier.width(8.dp))
             val canSend = input.isNotBlank() && c.ready
@@ -203,7 +211,7 @@ private fun ModeBar(c: ChatController, onModels: () -> Unit) {
         }
     }
     if (c.mode == ChatMode.ON_DEVICE) {
-        Text("On-device keeps every question on this phone. Its answers open in Bibley's web chat for now, in this same conversation.",
+        Text("On-device keeps every question on this phone: a downloaded On-device model answers, or Bibley 3.0's verse and word look-ups when none is downloaded.",
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
     }
 }
@@ -298,7 +306,7 @@ private fun answerText(body: List<Seg>, c: ChatController): AnnotatedString {
                     }
                 }
                 is Seg.Ref -> {
-                    val parsed = if (s.known) Refs.parse(s.ref) else null
+                    val parsed = if (s.known) Refs.parse(s.ref) else null // unknown book, chapter or verse
                     if (parsed == null) withStyle(badStyle.style ?: SpanStyle()) { append(s.label + if (!s.known) " \u26a0" else "") }
                     else withLink(LinkAnnotation.Clickable("ref:${s.ref}", refStyle) { c.openRefFromChat(parsed) }) { append(s.label) }
                     atLineStart = false

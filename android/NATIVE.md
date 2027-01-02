@@ -29,12 +29,13 @@ Rules: `core:model`, `core:network`, `core:bible` stay free of Android imports (
 User data stays in the web's **localStorage keys, same names, same JSON** (`WebKeys`). Room mirrors them
 (`web_kv` table); `WebStorageBridge` keeps both sides equal:
 
-- after every page load the page sends all Bibley keys → Room (the first one is the one-time import for existing
-  users); later web writes are picked up within ~0.4 s by a `localStorage.setItem` hook;
-- native writes (`KvStore.put`) are marked dirty and pushed into localStorage before any web screen opens; the page
-  then gets a `bibley-native-store` event `{keys:[…]}`;
-- an unpushed native change wins over an older web snapshot (`MirrorMerge`, unit-tested);
-- repositories edit the web's JSON objects in place, so fields they don't know survive.
+- after every page load the bridge reads the Bibley keys before pushing anything. Native screens wait for the
+  first completed import. Web changes and cloud pulls signal the bridge to read again;
+- a native edit enters Room's pending queue right away, even if the native screen stays open. Before pushing,
+  the bridge combines the change with the latest localStorage value and verifies that value at write time.
+  A quota or merge failure leaves the affected key pending without blocking other keys;
+- a fully empty snapshot restores the saved reader/study keys Room knows are durable. It does not restore old
+  sign-ins, credentials, or sync metadata. Repositories keep the web's original keys and JSON fields;
 - Data the web keeps in IndexedDB (not localStorage) is not mirrored into Room. A feature that needs it reads it on
   demand with `WebStorageBridge.exportIndexedDb(database, store)`, which returns the store as `[{key, value}]`.
 
@@ -60,21 +61,21 @@ Never invent a new storage format for data the web also shows. Native-only setti
 |---|---|---|
 | Reader, versions, compare, search | `feature:reader` | `reader` |
 | Notes, highlights list, bookmarks, My Bible | `feature:notes` | `notes`, `mybible` |
-| Plans, streaks, progress, recaps, memory verses | `feature:plans` | `plans`, `today`, `web:progress` |
+| Plans, plan maker, streaks, progress, recaps and stories, memory verses, verse image maker, older Memorize | `feature:plans` | `plans`, `today`, `web:progress`, `recap`, `planmaker`, `planmanage`, `planquiz`, `imagemaker`, `memorize`, `memorizelist`, `memverses` |
 | Reference tools (dictionary, Strong's, fathers…) | `feature:reference` | `web:reference-*` |
 | Audio (narration, drama, hymns) | `feature:audio` | `audio` (Voice screen); reader Listen/bar/highlight via `core.ui.nav.Playback` |
 | Account, Cloud Sync, backup, Friends | `feature:account` | `web:account`, `web:friends` |
 | Full Study Notebook (navigation, library, editor, templates, notebooks) and Writings | `feature:notebook` | `web:notebook`, `web:writings` |
 | Fellowship: chats, servers, channels, live messages, message actions, friends, shared notes, Discover, server admin, calls (WebRTC) | `feature:fellowship` | `fellowship` |
 | Settings (all pages, More menu, native-shell switch) | `feature:settings` | `web:settings`, `settings:*`, `more` |
-| Study Assistant chat (Cloud / On-device / Phone) | `feature:ai` | `ai` |
+| Study Assistant chat, Call Bibley, On-device models, study tools, deep study, writing helper | `feature:ai` | `ai`, `ai-call`, `ai-models`, `ai-study`, `ai-deep-study`, `ai-write` |
 
 Shared files touched by everyone are one-liners only: `settings.gradle.kts`, `app/build.gradle.kts`,
 `Features.kt`, `WebKeys` (add a constant), `BibleyData` (add a lazy line). Rebase, don't reformat them.
 
 ## Entry points across features
 
-Menus and sheets open other features' screens by the shared names in `core.ui.nav.Routes` (`AUDIO`, `MEMORY_VERSES`,
+Menus and sheets open other features' screens by the shared names in `core.ui.nav.Routes` (`AUDIO`, `MEMORY_VERSES`, `RECAP`, `PROGRESS`, `PLAN_MAKER`, `IMAGE_MAKER`,
 `NOTEBOOK`, `WRITINGS`, `FRIENDS`, `REFERENCE`, `REF_*`), never by depending on the module; the app's `RoutesTest`
 checks each name against its owner. The More menu (feature:settings) and the reader's verse sheet use them.
 One Daily dose of wisdom screen: feature:plans draws both `wisdom` and the Study tools' `web:reference-wisdom`.

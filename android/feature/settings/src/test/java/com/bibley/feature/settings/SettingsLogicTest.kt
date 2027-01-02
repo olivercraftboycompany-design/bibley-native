@@ -44,8 +44,11 @@ class SettingsLogicTest {
         assertEquals("potter", e.page); assertEquals("size", e.anchor)
         assertEquals(SettingsRoutes.TEXT, SettingsRoutes.nativeFor(e.page, e.anchor))
         assertEquals(SettingsRoutes.LOOK, SettingsRoutes.nativeFor("potter", "theme"))
-        assertNull(SettingsRoutes.nativeFor("potter", "palettes")) // colour themes stay on the web
-        assertNull(SettingsRoutes.nativeFor("aiengine"))
+        assertEquals(SettingsRoutes.LOOK, SettingsRoutes.nativeFor("potter", "palettes")) // colour themes are native since round 2
+        assertEquals(SettingsRoutes.AI, SettingsRoutes.nativeFor("aiengine"))
+        assertEquals(SettingsRoutes.PW_TESTER, SettingsRoutes.nativeFor("potter", "bgpick")) // the app-background photo picker is native since round 3
+        assertEquals(SettingsRoutes.POTTER, SettingsRoutes.nativeFor("appbg", "bgpick", testerUnlocked = false))
+        assertNull(SettingsRoutes.nativeFor("nosuchpage"))
         assertEquals(SettingsRoutes.AUDIO, SettingsRoutes.nativeFor("audio", "voice"))
         assertEquals(Routes.web("account"), SettingsRoutes.nativeFor("account", "acct")) // feature:account
         assertEquals(Routes.web("friends"), SettingsRoutes.nativeFor("friends"))
@@ -55,11 +58,11 @@ class SettingsLogicTest {
 
     @Test fun openFallsBackToTheWebPageWithItsAnchor() {
         val nav = FakeNav()
-        SettingsRoutes.open(nav, "aiengine", "gemma")
+        SettingsRoutes.open(nav, "potter", "nosuchanchor")
         SettingsRoutes.open(nav, "reading", "studytools")
         assertEquals(listOf(SettingsRoutes.READING), nav.opened)
         assertEquals(1, nav.web.size)
-        assertTrue(nav.web[0].contains("S.open('aiengine','gemma')"))
+        assertTrue(nav.web[0].contains("S.open('potter','nosuchanchor')"))
     }
 
     @Test fun writesGoToTheWebKeysThenTheWebReapplies() {

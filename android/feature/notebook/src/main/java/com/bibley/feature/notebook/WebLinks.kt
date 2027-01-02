@@ -4,8 +4,9 @@ import com.bibley.core.model.store.BibleyJson
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * Scripts for the parts that stay on the web this round (run with Navigator.openWeb): the full Study Notebook (books,
- * locked notes, live co-editing, dictation, exports), Writings, the highlight-colour sheet and My Bible's backup.
+ * Scripts for the parts that stay on the web (run with Navigator.openWeb): Writings' web sheet and My Bible's backup, plus
+ * helpers that open the web notebook for links that still point there. Since round 3 the whole Study Notebook is native,
+ * including multi-select (Move / Tag / Trash), Import file and the rich text tools (colour, size, font, tables, symbols).
  * The Study Notebook loads lazily on the web, so each script loads it first.
  */
 object WebLinks {

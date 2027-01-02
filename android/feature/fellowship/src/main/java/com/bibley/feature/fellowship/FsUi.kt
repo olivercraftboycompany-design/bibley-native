@@ -67,12 +67,14 @@ class FsUi(private val scope: CoroutineScope, private val clock: () -> Long = Sy
     var toastText by mutableStateOf<String?>(null); private set
     val flashes = mutableStateMapOf<String, Flash>()
     private var toastJob: Job? = null
+    /** Told after pages are removed (FsSocial closes a note whose page is gone). */
+    internal var onPagesChanged: () -> Unit = {}
 
     fun push(p: Page) { if (page != p) pages.add(p) }
-    fun replace(p: Page) { if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex); pages.add(p) }
-    fun pop(): Boolean { if (sheet != null) { sheet = null; return true }; if (pages.isEmpty()) return false; pages.removeAt(pages.lastIndex); return true }
-    fun closeAll() { sheet = null; pages.clear() }
-    fun remove(pred: (Page) -> Boolean) { pages.removeAll(pred) }
+    fun replace(p: Page) { if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex); pages.add(p); onPagesChanged() }
+    fun pop(): Boolean { if (sheet != null) { sheet = null; return true }; if (pages.isEmpty()) return false; pages.removeAt(pages.lastIndex); onPagesChanged(); return true }
+    fun closeAll() { sheet = null; pages.clear(); onPagesChanged() }
+    fun remove(pred: (Page) -> Boolean) { pages.removeAll(pred); onPagesChanged() }
 
     fun toast(msg: String) {
         toastText = msg
@@ -106,8 +108,10 @@ interface FsPlatform {
     fun ring(on: Boolean, sound: Boolean) {}
     /** Opens a link outside Bibley (the Bibley Discord). */
     fun openUrl(url: String) {}
-    /** Opens a web screen (the Notebook for the call notebook). */
+    /** Opens a web screen. */
     fun openWeb(script: String) {}
+    /** Opens a screen by route (the native Study Notebook for the call notebook). */
+    fun open(route: String, args: Map<String, String> = emptyMap()) {}
 
     object None : FsPlatform
 }

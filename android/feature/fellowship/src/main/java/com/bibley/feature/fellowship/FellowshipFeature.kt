@@ -27,12 +27,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.bibley.core.data.BibleyData
 import com.bibley.core.model.store.WebKeys
+import com.bibley.core.ui.nav.CallGuard
 import com.bibley.core.ui.nav.Feature
 import com.bibley.core.ui.nav.NativeScreen
 import com.bibley.core.ui.nav.Navigator
@@ -53,9 +56,19 @@ import kotlin.math.sin
 /**
  * Native Fellowship: chats, servers, channels and live messages; message actions; friends; shared notes (live);
  * Discover; new chats and servers; invites; server settings, roles and members; account setup; and voice / video calls
- * over the web's signalling with WebRTC. The Bibley account's own settings (password, devices, Cloud Sync) still open
- * the web's Settings (WebFs.settings), as do a few web-only surfaces listed in WebFs.
+ * over the web's signalling with WebRTC. Since round 3 the Bibley account's own settings (password, devices, Cloud Sync)
+ * open feature:account's native Account & Cloud Sync screen, the profile picture picker is native, and the call notebook
+ * opens in the native Study Notebook (Routes.NOTEBOOK + shared=<id>).
  */
+/** Routes Fellowship opens in other modules, without depending on them. */
+object FellowshipRoutes {
+    /** feature:account's Account & Cloud Sync (password, signing out other devices, Cloud Sync): AccountFeature.ACCOUNT. */
+    val ACCOUNT = Routes.web("account")
+    /** feature:notebook's Study Notebook; [ARG_SHARED] opens a Fellowship shared note (NotebookRoutes.ARG_SHARED). */
+    val NOTEBOOK = Routes.NOTEBOOK
+    const val ARG_SHARED = "shared"
+}
+
 object FellowshipFeature : Feature {
     override val screens: List<NativeScreen> = listOf(
         NativeScreen(Routes.FELLOWSHIP) { nav, _ -> FellowshipRoute(nav) },
@@ -91,7 +104,11 @@ internal object FellowshipHolder {
             val data = BibleyData.get(context)
             FellowshipController(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), FsApi(FsHttp(), data.kv), data.kv, OkHttpLiveRooms(),
                 mentionsFlow = mentions, media = WebRtcMedia(context))
-        }.also { instance = it }
+        }.also {
+            instance = it
+            // Calling Bibley hangs up a Fellowship call (bibley-call.js: only one that is running, not one still ringing).
+            CallGuard.endFellowshipCall = { if (it.calls.active) it.calls.end() }
+        }
     }
 }
 
@@ -120,6 +137,7 @@ internal class AndroidFsPlatform(private val ctx: Context, private val nav: Navi
 
     override fun runWeb(script: String) = nav.runWeb(script)
     override fun openWeb(script: String) = nav.openWeb(script)
+    override fun open(route: String, args: Map<String, String>) = nav.open(route, args)
     override fun ring(on: Boolean, sound: Boolean) { if (on) Ring.start(app, sound) else Ring.stop(app) }
 
     override fun callOngoing(on: Boolean, title: String) {
@@ -221,12 +239,10 @@ class CallService : Service() {
     }
 }
 
+/** Gives the controller its Android platform, with a permission launcher that lives as long as this composition. */
 @Composable
-fun FellowshipRoute(nav: Navigator) {
+private fun AttachPlatform(c: FellowshipController, nav: Navigator) {
     val ctx = LocalContext.current
-    val c = remember { FellowshipHolder.get(ctx) }
-    val data = remember { BibleyData.get(ctx) }
-    val scope = rememberCoroutineScope()
     val pending = remember { arrayOfNulls<CompletableDeferred<Boolean>>(1) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> pending[0]?.complete(ok); pending[0] = null }
     DisposableEffect(c) {
@@ -236,6 +252,39 @@ fun FellowshipRoute(nav: Navigator) {
             runCatching { launcher.launch(perm) }.onFailure { d.complete(false) }
             d.await()
         }
+        onDispose { }
+    }
+}
+
+/**
+ * Calls on the other native screens: the shell draws this over them, so a friend's call rings there with the same
+ * card as on the Fellowship tab, and a running call keeps its pill.
+ */
+@Composable
+fun FellowshipCallOverlay(nav: Navigator) {
+    val ctx = LocalContext.current
+    val c = remember { FellowshipHolder.get(ctx) }
+    AttachPlatform(c, nav)
+    LifecycleStartEffect(c) {
+        c.watch()
+        onStopOrDispose { c.unwatch() }
+    }
+    // Answering or tapping the pill asks for the call room, which lives on the Fellowship tab.
+    LaunchedEffect(c) {
+        c.calls.minimize()
+        snapshotFlow { c.ui.page }.collect { if (it == Page.Call) nav.open(Routes.FELLOWSHIP) }
+    }
+    CallOverlayContent(c)
+}
+
+@Composable
+fun FellowshipRoute(nav: Navigator) {
+    val ctx = LocalContext.current
+    val c = remember { FellowshipHolder.get(ctx) }
+    val data = remember { BibleyData.get(ctx) }
+    val scope = rememberCoroutineScope()
+    AttachPlatform(c, nav)
+    DisposableEffect(c) {
         scope.launch { c.social.loadPrefs() }
         onDispose { }
     }
